@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b0f14">
+<title>Detector de objetos</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: #0b0f14; color: #e8edf3;
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    min-height: 100dvh; display: flex; flex-direction: column;
+    padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  }
+  header { padding: 12px 16px 4px; }
+  h1 { font-size: 1.1rem; margin: 0; font-weight: 600; }
+  #status { font-size: .85rem; color: #8fa1b3; margin-top: 2px; min-height: 1.2em; }
+  #stage {
+    position: relative; width: 100%; max-width: 900px; margin: 8px auto;
+    aspect-ratio: 4 / 3; background: #000; border-radius: 12px; overflow: hidden;
+  }
+  #stage video, #stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+  #stage video.mirror, #stage canvas.mirror { transform: scaleX(-1); }
+  #hud {
+    position: absolute; top: 8px; left: 8px; font: 12px/1.3 ui-monospace, monospace;
+    background: rgba(0,0,0,.55); padding: 4px 8px; border-radius: 6px; pointer-events: none;
+  }
+  #controls { width: 100%; max-width: 900px; margin: 0 auto; padding: 8px 16px 16px; display: grid; gap: 12px; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  button, select {
+    font: inherit; padding: 12px 16px; border-radius: 10px; border: 1px solid #2a3644;
+    background: #16202b; color: inherit; min-height: 44px;
+  }
+  button.primary { background: #2f6df6; border-color: #2f6df6; font-weight: 600; flex: 1; }
+  button:disabled { opacity: .5; }
+  label { font-size: .9rem; color: #b6c3d1; display: grid; gap: 6px; flex: 1; min-width: 200px; }
+  input[type=range] { width: 100%; }
+  #list { font-size: .9rem; color: #b6c3d1; min-height: 2.6em; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Detector de objetos</h1>
+  <div id="status">Cargando…</div>
+</header>
+
+<div id="stage">
+  <video id="video" playsinline muted></video>
+  <canvas id="overlay"></canvas>
+  <div id="hud" hidden></div>
+</div>
+
+<section id="controls">
+  <div class="row">
+    <button id="toggle" class="primary" disabled>Iniciar cámara</button>
+    <button id="flip" disabled>Cambiar cámara</button>
+  </div>
+  <div class="row">
+    <label>Confianza mínima: <b id="thrVal">50%</b>
+      <input id="thr" type="range" min="10" max="95" value="50">
+    </label>
+    <label>Modelo
+      <select id="model">
+        <option value="rapido">Rápido (EfficientDet-Lite0)</option>
+        <option value="preciso">Más preciso (Lite2, más lento)</option>
+      </select>
+    </label>
+  </div>
+  <div id="list"></div>
+</section>
+
+<script type="module">
+import { ObjectDetectionModule, MODELS } from "./detector.js";
+
+const $ = (id) => document.getElementById(id);
+const video = $("video"), canvas = $("overlay"), ctx = canvas.getContext("2d");
+const statusEl = $("status"), hud = $("hud"), list = $("list");
+const toggle = $("toggle"), flip = $("flip");
+
+const det = new ObjectDetectionModule({ scoreThreshold: 0.5, maxResults: 8 });
+
+// Color estable por etiqueta
+const color = (s) => {
+  let h = 0; for (const c of s) h = (h * 31 + c.charCodeAt(0)) % 360;
+  return `hsl(${h} 85% 58%)`;
+};
+
+let fps = 0, lastT = performance.now();
+
+det.onDetections(({ detections, inferenceMs, width, height }) => {
+  if (canvas.width !== width) {
+    canvas.width = width; canvas.height = height;
+    $("stage").style.aspectRatio = `${width} / ${height}`;
+  }
+  ctx.clearRect(0, 0, width, height);
+  const lw = Math.max(2, width / 320), fs = Math.max(14, width / 40);
+  ctx.lineWidth = lw; ctx.font = `600 ${fs}px system-ui, sans-serif`; ctx.textBaseline = "top";
+  for (const d of detections) {
+    const { x, y, w, h } = d.box, c = color(d.label);
+    ctx.strokeStyle = c; ctx.strokeRect(x, y, w, h);
+    const text = `${d.label} ${Math.round(d.score * 100)}%`;
+    const tw = ctx.measureText(text).width + 10;
+    ctx.fillStyle = c; ctx.fillRect(x, Math.max(0, y - fs - 6), tw, fs + 6);
+    ctx.fillStyle = "#000"; ctx.fillText(text, x + 5, Math.max(0, y - fs - 6) + 3);
+  }
+  const now = performance.now();
+  fps = fps * 0.9 + (1000 / (now - lastT)) * 0.1; lastT = now;
+  hud.hidden = false;
+  hud.textContent = `${fps.toFixed(0)} FPS · ${inferenceMs.toFixed(0)} ms · ${det.delegate}`;
+  list.textContent = detections.length
+    ? detections.map((d) => `${d.label} (${Math.round(d.score * 100)}%)`).join(" · ")
+    : "Sin objetos detectados";
+});
+
+function setMirror() {
+  const m = det.facingMode === "user";
+  video.classList.toggle("mirror", m);
+  canvas.classList.toggle("mirror", m);
+}
+
+async function boot() {
+  try {
+    statusEl.textContent = "Cargando modelo…";
+    await det.init();
+    statusEl.textContent = `Listo (${det.delegate}). Toca “Iniciar cámara”.`;
+    toggle.disabled = false;
+  } catch (e) {
+    console.error(e);
+    statusEl.textContent = "Error al cargar el modelo: " + e.message;
+  }
+}
+
+toggle.onclick = async () => {
+  try {
+    if (det.running) {
+      det.stop(); toggle.textContent = "Iniciar cámara"; flip.disabled = true;
+      ctx.clearRect(0, 0, canvas.width, canvas.height); hud.hidden = true;
+      statusEl.textContent = "Cámara detenida.";
+    } else {
+      await det.start(video);
+      setMirror();
+      toggle.textContent = "Detener"; flip.disabled = false;
+      statusEl.textContent = "Detectando…";
+    }
+  } catch (e) {
+    statusEl.textContent = e.name === "NotAllowedError"
+      ? "Permiso de cámara denegado. Habilítalo en los ajustes del navegador."
+      : "No se pudo abrir la cámara: " + e.message;
+  }
+};
+
+flip.onclick = async () => { await det.switchCamera(); setMirror(); };
+
+$("thr").oninput = (e) => {
+  const v = +e.target.value;
+  $("thrVal").textContent = v + "%";
+  det.setOptions({ scoreThreshold: v / 100 });
+};
+
+$("model").onchange = async (e) => {
+  statusEl.textContent = "Cambiando modelo…";
+  await det.setModel(MODELS[e.target.value]);
+  statusEl.textContent = det.running ? "Detectando…" : "Listo.";
+};
+
+boot();
+</script>
+</body>
+</html>
