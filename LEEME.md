@@ -3,6 +3,7 @@
 Archivos:
 - `detector.js`  -> módulo reutilizable (clase ObjectDetectionModule). Sin dependencias de interfaz.
 - `index.html`   -> página de muestra (cámara, cajas, FPS, umbral, cambio de cámara y de modelo).
+- `labels.js`    -> traducción de las 80 clases al español (el selector de idioma de la página la usa).
 
 ## Probar en el celular
 La cámara SOLO funciona en HTTPS (o localhost). Opciones rápidas:

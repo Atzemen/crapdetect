@@ -61,6 +61,13 @@
     <label>Confianza mínima: <b id="thrVal">50%</b>
       <input id="thr" type="range" min="10" max="95" value="50">
     </label>
+    <label>Idioma de etiquetas
+      <select id="lang">
+        <option value="es">Español</option>
+        <option value="en">English</option>
+        <option value="both">Español + English</option>
+      </select>
+    </label>
     <label>Modelo
       <select id="model">
         <option value="rapido">Rápido (EfficientDet-Lite0)</option>
@@ -73,6 +80,7 @@
 
 <script type="module">
 import { ObjectDetectionModule, MODELS } from "./detector.js";
+import { translate } from "./labels.js";
 
 const $ = (id) => document.getElementById(id);
 const video = $("video"), canvas = $("overlay"), ctx = canvas.getContext("2d");
@@ -89,6 +97,15 @@ const color = (s) => {
 
 let fps = 0, lastT = performance.now();
 
+// Idioma de etiquetas (se recuerda entre visitas)
+let lang = "es";
+try { lang = localStorage.getItem("lang") || "es"; } catch {}
+$("lang").value = lang;
+$("lang").onchange = (e) => {
+  lang = e.target.value;
+  try { localStorage.setItem("lang", lang); } catch {}
+};
+
 det.onDetections(({ detections, inferenceMs, width, height }) => {
   if (canvas.width !== width) {
     canvas.width = width; canvas.height = height;
@@ -100,7 +117,7 @@ det.onDetections(({ detections, inferenceMs, width, height }) => {
   for (const d of detections) {
     const { x, y, w, h } = d.box, c = color(d.label);
     ctx.strokeStyle = c; ctx.strokeRect(x, y, w, h);
-    const text = `${d.label} ${Math.round(d.score * 100)}%`;
+    const text = `${translate(d.label, lang)} ${Math.round(d.score * 100)}%`;
     const tw = ctx.measureText(text).width + 10;
     ctx.fillStyle = c; ctx.fillRect(x, Math.max(0, y - fs - 6), tw, fs + 6);
     ctx.fillStyle = "#000"; ctx.fillText(text, x + 5, Math.max(0, y - fs - 6) + 3);
@@ -110,7 +127,7 @@ det.onDetections(({ detections, inferenceMs, width, height }) => {
   hud.hidden = false;
   hud.textContent = `${fps.toFixed(0)} FPS · ${inferenceMs.toFixed(0)} ms · ${det.delegate}`;
   list.textContent = detections.length
-    ? detections.map((d) => `${d.label} (${Math.round(d.score * 100)}%)`).join(" · ")
+    ? detections.map((d) => `${translate(d.label, lang)} (${Math.round(d.score * 100)}%)`).join(" · ")
     : "Sin objetos detectados";
 });
 
